@@ -523,10 +523,13 @@ impl Orchestrator {
         {
             crate::hardware::set_lighting_in_background(self.shared.device(&route), lighting);
         }
-        if let Some(fn_lock) = self.config.fn_lock(key) {
-            crate::hardware::write_fn_lock_in_background(
+        let fn_lock = self.config.fn_lock(key);
+        let disable_keys = self.config.disable_keys(key);
+        if fn_lock.is_some() || disable_keys.is_some() {
+            crate::hardware::reapply_keyboard_volatile_in_background(
                 self.shared.keyboard_device(&route),
                 fn_lock,
+                disable_keys,
             );
         }
         if let Some(capabilities) = dev.light_capabilities
@@ -784,23 +787,30 @@ impl Orchestrator {
         self.current = pick_current(&self.devices, self.config.selected_device());
         self.rebuild();
         self.apply_native_wheel_modes();
-        self.apply_fn_locks();
+        self.apply_keyboard_volatile_settings();
         self.reapply_light_settings();
     }
 
-    /// Push the saved Fn-lock state to every online keyboard that has one.
+    /// Push the saved volatile keyboard state to every online managed keyboard.
     /// Runs on config reloads (the reconnect path is
     /// [`Self::reapply_volatile_settings`]); the write is a single HID++ call,
     /// so re-applying an unchanged state is cheap.
-    fn apply_fn_locks(&self) {
-        for dev in self.devices.iter().filter(|dev| dev.online) {
+    fn apply_keyboard_volatile_settings(&self) {
+        for dev in self
+            .devices
+            .iter()
+            .filter(|dev| dev.online && self.config.device_enabled(&dev.config_key))
+        {
             let Some(route) = dev.route.clone() else {
                 continue;
             };
-            if let Some(fn_lock) = self.config.fn_lock(&dev.config_key) {
-                crate::hardware::write_fn_lock_in_background(
+            let fn_lock = self.config.fn_lock(&dev.config_key);
+            let disable_keys = self.config.disable_keys(&dev.config_key);
+            if fn_lock.is_some() || disable_keys.is_some() {
+                crate::hardware::reapply_keyboard_volatile_in_background(
                     self.shared.keyboard_device(&route),
                     fn_lock,
+                    disable_keys,
                 );
             }
         }

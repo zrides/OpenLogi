@@ -25,6 +25,7 @@ use crate::app::menu::file_url;
 use crate::features::action_ring::ActionRingPanel;
 use crate::features::camera::controls::CameraControlsPanel;
 use crate::features::camera::preview::CameraPreview;
+use crate::features::keyboard::disable_keys::DisableKeysPanel;
 use crate::features::keyboard::function_row::FunctionRowView;
 use crate::features::lighting::device::LightingPanel;
 use crate::features::lighting::standalone::LightPanel;
@@ -87,6 +88,7 @@ pub(super) struct DetailPanels<'a> {
     pub mouse_model: &'a gpui::Entity<MouseModelView>,
     pub action_ring: &'a gpui::Entity<ActionRingPanel>,
     pub keyboard_model: &'a gpui::Entity<FunctionRowView>,
+    pub disable_keys_panel: &'a gpui::Entity<DisableKeysPanel>,
     pub dpi_panel: &'a gpui::Entity<DpiPanel>,
     pub smartshift_panel: &'a gpui::Entity<SmartShiftPanel>,
     pub lighting_panel: &'a gpui::Entity<LightingPanel>,
@@ -115,7 +117,19 @@ pub(super) fn detail_content(
             buttons_tab(panels.mouse_model, profile_icons, app_catalog, cx).into_any_element()
         }
         DetailTab::ActionsRing => action_ring_tab(panels.action_ring).into_any_element(),
-        DetailTab::Keys => keys_tab(panels.keyboard_model).into_any_element(),
+        DetailTab::Keys => {
+            let capabilities = AppState::try_read(cx)
+                .and_then(AppState::current_record)
+                .and_then(|record| record.capabilities)
+                .unwrap_or_default();
+            keys_tab(
+                panels.keyboard_model,
+                panels.disable_keys_panel,
+                capabilities.buttons,
+                !capabilities.disableable_keys.known().is_empty(),
+            )
+            .into_any_element()
+        }
         DetailTab::Pointer => {
             pointer_tab(panels.dpi_panel, panels.smartshift_panel, cx).into_any_element()
         }
@@ -273,9 +287,23 @@ fn tab_body(
         .child(div().w_full().max_w(width.rems()).child(content))
 }
 
-/// Keys tab: the function-row remapper for a keyboard.
-fn keys_tab(keyboard_model: &gpui::Entity<FunctionRowView>) -> impl IntoElement {
-    tab_body(ContentWidth::DoubleExtraLarge, keyboard_model.clone()).justify_center()
+/// Keys tab: host-side function-row remapping and firmware key suppression.
+fn keys_tab(
+    keyboard_model: &gpui::Entity<FunctionRowView>,
+    disable_keys_panel: &gpui::Entity<DisableKeysPanel>,
+    show_function_row: bool,
+    show_disable_keys: bool,
+) -> impl IntoElement {
+    tab_body(
+        ContentWidth::DoubleExtraLarge,
+        v_flex()
+            .w_full()
+            .gap_5()
+            .when(show_function_row, |body| body.child(keyboard_model.clone()))
+            .when(show_disable_keys, |body| {
+                body.child(disable_keys_panel.clone())
+            }),
+    )
 }
 
 fn action_ring_tab(panel: &gpui::Entity<ActionRingPanel>) -> impl IntoElement {

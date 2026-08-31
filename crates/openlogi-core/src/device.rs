@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::hid::DisableKeySet;
+
 mod light;
 
 pub use light::{LightCapabilities, LightValueRange, LightValueRangeError, LightValueUnit};
@@ -128,6 +130,9 @@ pub struct Capabilities {
     /// device's `0x1b04` control table.
     #[serde(default)]
     pub haptic_panel: bool,
+    /// Fixed keys firmware allows software to disable through HID++ `0x4521`.
+    #[serde(default)]
+    pub disableable_keys: DisableKeySet,
 }
 
 impl Capabilities {
@@ -153,6 +158,7 @@ impl Capabilities {
             thumbwheel: ids.contains(&0x2150),
             haptic_feedback: ids.contains(&0x19b0),
             haptic_panel: false,
+            disableable_keys: DisableKeySet::EMPTY,
         }
     }
 
@@ -173,6 +179,7 @@ impl Capabilities {
                 thumbwheel: false,
                 haptic_feedback: false,
                 haptic_panel: false,
+                disableable_keys: DisableKeySet::EMPTY,
             },
             DeviceKind::Keyboard => Self {
                 lighting: true,
@@ -433,8 +440,8 @@ pub struct DeviceInventory {
 mod tests {
     use super::{
         BatteryInfo, BatteryLevel, BatteryStatus, Capabilities, DeviceInventory, DeviceKind,
-        DeviceModelInfo, DeviceTransports, LightValueRange, LightValueUnit, PairedDevice,
-        ReceiverInfo,
+        DeviceModelInfo, DeviceTransports, DisableKeySet, LightValueRange, LightValueUnit,
+        PairedDevice, ReceiverInfo,
     };
 
     fn inventory(slot: u8, wpid: Option<u16>, battery_percentage: u8) -> DeviceInventory {
@@ -478,6 +485,7 @@ mod tests {
                     thumbwheel: false,
                     haptic_feedback: false,
                     haptic_panel: false,
+                    disableable_keys: DisableKeySet::EMPTY,
                 }),
             }],
         }
@@ -548,6 +556,7 @@ mod tests {
                 thumbwheel: true,
                 haptic_feedback: false,
                 haptic_panel: false,
+                disableable_keys: DisableKeySet::EMPTY,
             }
         );
         assert!(!Capabilities::from_feature_ids(&[0x0003, 0x1b04]).thumbwheel);
@@ -564,6 +573,7 @@ mod tests {
                 thumbwheel: false,
                 haptic_feedback: false,
                 haptic_panel: false,
+                disableable_keys: DisableKeySet::EMPTY,
             }
         );
         // No driving features → nothing offered.

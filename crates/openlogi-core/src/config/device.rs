@@ -12,7 +12,7 @@ use super::settings::{
 };
 use crate::binding::{Action, ActionRingConfig, Binding, ButtonId, GestureDirection};
 use crate::device::{Capabilities, DeviceKind, DeviceModelInfo, LightCapabilities};
-use crate::hid::Dpi;
+use crate::hid::{DisableKeySet, Dpi};
 
 /// Last-known identity of a device, captured while it was online so the UI can
 /// render its card and the *correct* config panels before any live HID++ probe
@@ -270,6 +270,12 @@ pub struct DeviceConfig {
     /// [`Self::dpi`]. `None` means "never set — leave the keyboard alone".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fn_lock: Option<bool>,
+    /// Keys managed through HID++ Disable Keys (`0x4521`). `None` leaves the
+    /// firmware state untouched; `Some(empty)` explicitly enables every
+    /// modeled key. The state lives in device RAM, so the agent re-applies it
+    /// on reconnect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_keys: Option<DisableKeySet>,
 }
 
 impl DeviceConfig {
@@ -370,6 +376,7 @@ impl Default for DeviceConfig {
             scroll_resolution: None,
             host_switch_targets: Vec::new(),
             fn_lock: None,
+            disable_keys: None,
         }
     }
 }
@@ -490,6 +497,8 @@ struct RawDeviceConfig {
     host_switch_targets: Vec<String>,
     #[serde(default)]
     fn_lock: Option<bool>,
+    #[serde(default)]
+    disable_keys: Option<DisableKeySet>,
     #[serde(default = "default_true")]
     enabled: bool,
     #[serde(default)]
@@ -550,6 +559,7 @@ impl From<RawDeviceConfig> for DeviceConfig {
             scroll_resolution: raw.scroll_resolution,
             host_switch_targets: raw.host_switch_targets,
             fn_lock: raw.fn_lock,
+            disable_keys: raw.disable_keys,
         }
     }
 }

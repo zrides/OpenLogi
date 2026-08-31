@@ -17,6 +17,7 @@ use crate::channel::route::{DeviceRoute, open_route_channel};
 
 mod backlight;
 mod diagnostics;
+mod disable_keys;
 mod dpi;
 mod error;
 mod fn_lock;
@@ -30,6 +31,9 @@ pub use backlight::{get_backlight, set_backlight_enabled};
 pub use diagnostics::{
     FeatureEntry, FirmwareEntity, FirmwareEntityInfo, ReprogControlEntry, dump_features,
     dump_firmware_entities, dump_reprog_controls, read_battery_raw,
+};
+pub use disable_keys::{
+    get_disable_keys_info, get_disable_keys_info_on, set_disabled_keys, set_disabled_keys_on,
 };
 pub use dpi::{
     Dpi, DpiCapabilities, DpiInfo, get_dpi, get_dpi_info, get_dpi_info_on, set_dpi, set_dpi_on,

@@ -21,6 +21,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use openlogi_core::config::Lighting;
+use openlogi_core::hid::DisableKeySet;
 use openlogi_hid::{
     CaptureChannel, ChannelRegistry, DeviceRoute, Dpi, HidppOperation, ScrollResolution,
     SharedChannel, SmartShiftStatus, WriteError,
@@ -236,21 +237,45 @@ pub fn toggle_smartshift_in_background(
     );
 }
 
-/// Spawn an OS thread that writes the keyboard Fn-lock state to `op`'s device
-/// via [`openlogi_hid::set_fn_lock_on`]. Returns immediately; failures (incl.
-/// keyboards that expose neither `0x40a3` nor `0x40a2` fn inversion) are
-/// logged.
-pub fn write_fn_lock_in_background(op: DeviceOp<'_>, on: bool) {
+/// Re-apply every configured volatile keyboard setting on one background
+/// thread and one authoritative channel. Keeping Fn-lock and Disable Keys in
+/// sequence prevents two requests from cross-talking on one receiver stream.
+pub fn reapply_keyboard_volatile_in_background(
+    op: DeviceOp<'_>,
+    fn_lock: Option<bool>,
+    disable_keys: Option<DisableKeySet>,
+) {
+    if fn_lock.is_none() && disable_keys.is_none() {
+        return;
+    }
     let index = op.route.device_index();
     op.spawn_write(
-        "Fn-lock write",
-        move |c| async move { openlogi_hid::set_fn_lock_on(&c, on).await },
+        "keyboard volatile reapply",
+        move |c| async move {
+            let mut first_error = None;
+            if let Some(on) = fn_lock
+                && let Err(error) = openlogi_hid::set_fn_lock_on(&c, on).await
+            {
+                first_error = Some(error);
+            }
+            if let Some(keys) = disable_keys
+                && let Err(error) = openlogi_hid::set_disabled_keys_on(&c, keys).await
+                && first_error.is_none()
+            {
+                first_error = Some(error);
+            }
+            if let Some(error) = first_error {
+                Err(error)
+            } else {
+                Ok(())
+            }
+        },
         move |result| match result {
-            Ok(Ok(())) => debug!(index, on, "Fn-lock written"),
-            Ok(Err(e)) => warn!(error = ?e, "Fn-lock write failed"),
+            Ok(Ok(())) => debug!(index, ?fn_lock, ?disable_keys, "keyboard settings written"),
+            Ok(Err(e)) => warn!(error = ?e, "keyboard settings write failed"),
             Err(_) => warn!(
                 index,
-                "Fn-lock write timed out (device asleep/unresponsive)"
+                "keyboard settings write timed out (device asleep/unresponsive)"
             ),
         },
     );

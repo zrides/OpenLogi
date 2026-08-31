@@ -14,7 +14,8 @@ use crate::write::smartshift::{
 };
 use crate::write::{HidppFeatureErrorKind, HidppOperation};
 use crate::{
-    SmartShiftAutoDisengage, SmartShiftMode, SmartShiftStatus, SmartShiftThreshold, TunableTorque,
+    DisableKey, DisableKeySet, SmartShiftAutoDisengage, SmartShiftMode, SmartShiftStatus,
+    SmartShiftThreshold, TunableTorque,
 };
 use hidpp::feature::device_information::DeviceEntityType;
 
@@ -221,6 +222,56 @@ async fn shared_read_and_lighting_apis_use_the_supplied_channel() -> Result<(), 
             && report[3] >> 4 == 0x05
     }));
     Ok(())
+}
+
+#[tokio::test]
+async fn disable_keys_reads_support_and_preserves_reserved_bits_on_write() -> Result<(), WriteError>
+{
+    let (raw, handle) = ScriptedRawHidChannel::with_responder(disable_keys_scripted_response);
+    let channel = scripted_channel(raw).await;
+    let shared = SharedChannel::new(
+        channel,
+        DeviceRoute::Direct {
+            vendor_id: 0x046d,
+            product_id: 0xb35b,
+        },
+    );
+
+    let info = get_disable_keys_info_on(&shared).await?;
+    assert_eq!(info.supported.bits(), 0x09);
+    assert_eq!(info.disabled.bits(), 0x81);
+
+    let requested = DisableKeySet::EMPTY
+        .with(DisableKey::CapsLock, true)
+        .with(DisableKey::Insert, true);
+    let echoed = set_disabled_keys_on(&shared, requested).await?;
+    assert_eq!(echoed.bits(), 0x89);
+    assert!(handle.written_reports().iter().any(|report| {
+        report.len() >= 5 && report[2] == 0x08 && report[3] >> 4 == 0x02 && report[4] == 0x89
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn disable_keys_rejects_a_key_outside_the_firmware_support_mask() {
+    let (raw, _) = ScriptedRawHidChannel::with_responder(disable_keys_scripted_response);
+    let channel = scripted_channel(raw).await;
+    let shared = SharedChannel::new(
+        channel,
+        DeviceRoute::Direct {
+            vendor_id: 0x046d,
+            product_id: 0xb35b,
+        },
+    );
+    let requested = DisableKeySet::EMPTY.with(DisableKey::NumLock, true);
+
+    assert!(matches!(
+        set_disabled_keys_on(&shared, requested).await,
+        Err(WriteError::DisableKeysUnsupported {
+            requested: rejected,
+            supported,
+        }) if rejected == requested && supported.bits() == 0x09
+    ));
 }
 
 #[test]
@@ -492,6 +543,36 @@ fn scripted_response(request: &[u8]) -> Option<Vec<u8>> {
     response[1..4].copy_from_slice(&request[1..4]);
     let payload_len = response.len() - 4;
     response[4..].copy_from_slice(&payload[..payload_len]);
+    Some(response)
+}
+
+fn disable_keys_scripted_response(request: &[u8]) -> Option<Vec<u8>> {
+    if request.len() < 7 || !matches!(request[0], 0x10 | 0x11) {
+        return None;
+    }
+    let feature_index = request[2];
+    let function = request[3] >> 4;
+    let payload = match (feature_index, function) {
+        // Root ping used by Device::new.
+        (0x00, 0x01) => 4,
+        // Root feature lookup: this device only exposes Disable Keys.
+        (0x00, 0x00) => {
+            let feature_id = u16::from_be_bytes([request[4], request[5]]);
+            u8::from(feature_id == 0x4521) * 0x08
+        }
+        // Capabilities: Caps Lock and Insert.
+        (0x08, 0x00) => 0x09,
+        // Current state includes a reserved high bit that OpenLogi must retain.
+        (0x08, 0x01) => 0x81,
+        // Firmware echoes the complete replacement mask.
+        (0x08, 0x02) => request[4],
+        _ => return None,
+    };
+
+    let mut response = vec![0u8; 7];
+    response[0] = 0x10;
+    response[1..4].copy_from_slice(&request[1..4]);
+    response[4] = payload;
     Some(response)
 }
 

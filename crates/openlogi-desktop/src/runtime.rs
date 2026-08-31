@@ -275,6 +275,23 @@ impl Runtime {
                     });
                 });
             }
+            ipc::GuiUpdate::DisableKeysWriteResult {
+                key,
+                request_id,
+                expected,
+                result,
+            } => {
+                cx.update(|cx| {
+                    let event_key = DeviceKey::from(key.as_str());
+                    AppState::update(cx, |state, cx| {
+                        if state
+                            .apply_disable_keys_write_result(&key, request_id, expected, result, cx)
+                        {
+                            cx.emit(StateEvent::DisableKeysChanged(event_key));
+                        }
+                    });
+                });
+            }
             ipc::GuiUpdate::PairingUndeliverable(failure) => {
                 cx.update(|cx| windows::add_device::apply_undeliverable(cx, failure));
             }

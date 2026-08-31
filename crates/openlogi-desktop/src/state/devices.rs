@@ -1097,6 +1097,7 @@ mod tests {
                 thumbwheel: false,
                 haptic_feedback: false,
                 haptic_panel: false,
+                disableable_keys: openlogi_core::hid::DisableKeySet::EMPTY,
             },
             light_capabilities: None,
             model_info: None,

@@ -39,9 +39,10 @@ use openlogi_core::device::{
     PairedDevice, RawDeviceAddress, ReceiverInfo, StandaloneDevice,
 };
 use openlogi_core::hid::{
-    Click, DeviceRoute, Dpi, DpiCapabilities, DpiInfo, HidppFeatureErrorKind, HidppOperation,
-    LightCommand, PasskeyMethod, ReceiverSelector, SmartShiftAutoDisengage, SmartShiftMode,
-    SmartShiftStatus, SmartShiftThreshold, TunableTorque, WriteError,
+    Click, DeviceRoute, DisableKey, DisableKeySet, DisableKeysInfo, Dpi, DpiCapabilities, DpiInfo,
+    HidppFeatureErrorKind, HidppOperation, LightCommand, PasskeyMethod, ReceiverSelector,
+    SmartShiftAutoDisengage, SmartShiftMode, SmartShiftStatus, SmartShiftThreshold, TunableTorque,
+    WriteError,
 };
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, ActionRingPresentation, AgentRequest,
@@ -101,7 +102,7 @@ fn representative_smartshift_status() -> SmartShiftStatus {
 /// that makes that visible in the same diff.
 #[test]
 fn protocol_version_is_pinned() {
-    assert_eq!(PROTOCOL_VERSION, 29);
+    assert_eq!(PROTOCOL_VERSION, 30);
 }
 
 #[test]
@@ -208,6 +209,29 @@ fn request_variant_order() {
     );
 }
 
+#[test]
+fn disable_keys_request_variants_are_appended() {
+    let route = DeviceRoute::Bolt {
+        receiver_uid: "F00DCAFE".into(),
+        slot: 1,
+    };
+    assert_wire(
+        &AgentRequest::ReadDisableKeys {
+            route: route.clone(),
+        },
+        "1a0008463030444341464501",
+    );
+    assert_wire(
+        &AgentRequest::SetDisableKeys {
+            route,
+            keys: DisableKeySet::EMPTY
+                .with(DisableKey::CapsLock, true)
+                .with(DisableKey::Insert, true),
+        },
+        "1b000846303044434146450109",
+    );
+}
+
 /// The agent identity is frozen: a helper from any build has to be able to
 /// decode it, so both halves stay plain `u64`s and this golden never changes.
 #[test]
@@ -257,6 +281,8 @@ fn action_ring_types() {
     assert_wire(&ActionRingCommandError::SessionNotFound, "00");
     assert_wire(&ActionRingCommandError::SlotEmpty, "01");
     assert_wire(&HidppOperation::PlayHaptic, "0e");
+    assert_wire(&HidppOperation::ReadDisableKeys, "0f");
+    assert_wire(&HidppOperation::WriteDisableKeys, "10");
 }
 
 #[test]
@@ -415,12 +441,13 @@ fn device_inventory() {
                 thumbwheel: true,
                 haptic_feedback: true,
                 haptic_panel: true,
+                disableable_keys: DisableKeySet::from_bits_retain(0x09),
             }),
         }],
     }];
     assert_wire(
         &inventory,
-        "010d426f6c74205265636569766572fb6d04fb48c501084630304443414645010101094d58204d535452335301fb34b000010150020001030106323134304c5a0102030400010100fb34b0fb8240000b010101000001010101",
+        "010d426f6c74205265636569766572fb6d04fb48c501084630304443414645010101094d58204d535452335301fb34b000010150020001030106323134304c5a0102030400010100fb34b0fb8240000b01010100000101010109",
     );
 }
 
@@ -461,6 +488,12 @@ fn pairing_updates() {
 
 #[test]
 fn device_settings_payloads() {
+    let disable_keys = DisableKeysInfo {
+        supported: DisableKeySet::from_bits_retain(0x1f),
+        disabled: DisableKeySet::from_bits_retain(0x09),
+    };
+    assert_wire(&disable_keys, "1f09");
+
     let dpi: Result<DpiInfo, WriteError> = Ok(DpiInfo {
         current: Dpi::new(1600),
         capabilities: DpiCapabilities::new(vec![800, 1600, 3200]).expect("non-empty list"),
@@ -596,4 +629,18 @@ fn standalone_light_dtos_commands_and_errors() {
         "0c05636f6c6f72",
     );
     assert_wire(&WriteError::AmbiguousRawDevice, "0d");
+    assert_wire(
+        &WriteError::DisableKeysUnsupported {
+            requested: DisableKeySet::from_bits_retain(0x09),
+            supported: DisableKeySet::from_bits_retain(0x01),
+        },
+        "0e0901",
+    );
+    assert_wire(
+        &WriteError::DisableKeysMismatch {
+            expected: DisableKeySet::from_bits_retain(0x09),
+            actual: DisableKeySet::from_bits_retain(0x01),
+        },
+        "0f0901",
+    );
 }

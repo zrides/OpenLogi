@@ -10,6 +10,7 @@ use hidpp::{
         battery_voltage::BatteryVoltageFeature,
         device_information::{DeviceInformationFeature, DeviceTransport},
         device_type_and_name::DeviceTypeAndNameFeature,
+        disable_keys::DisableKeysFeature,
         gestures2::Gestures2Feature,
         reprog_controls::{ReprogControlsFeature, control_ids},
         unified_battery::UnifiedBatteryFeature,
@@ -18,6 +19,7 @@ use hidpp::{
 use openlogi_core::device::{
     BatteryInfo, BatteryLevel, Capabilities, DeviceKind, DeviceModelInfo, DeviceTransports,
 };
+use openlogi_core::hid::DisableKeySet;
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -292,6 +294,13 @@ async fn probe_extra_capabilities(
     caps: &mut Capabilities,
     probe_haptic_controls: bool,
 ) -> Result<(), ()> {
+    if let Some(feature) = device.get_feature::<DisableKeysFeature>() {
+        caps.disableable_keys = feature
+            .get_capabilities()
+            .await
+            .map(|keys| DisableKeySet::from_bits_retain(keys.bits()))
+            .map_err(|_| ())?;
+    }
     if let Some(feature) = device.get_feature::<HiResWheelFeature>() {
         caps.scroll_inversion = feature
             .get_wheel_capabilities()

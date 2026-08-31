@@ -4,7 +4,9 @@ use std::{assert_matches, fs};
 
 use super::*;
 use crate::binding::{default_binding, default_gesture_binding};
-use crate::hid::{Dpi, SmartShiftAutoDisengage, SmartShiftThreshold, TunableTorque};
+use crate::hid::{
+    DisableKey, DisableKeySet, Dpi, SmartShiftAutoDisengage, SmartShiftThreshold, TunableTorque,
+};
 
 fn write_and_read(config: &Config) -> Config {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -24,6 +26,32 @@ fn canonical_configuration_example_parses() {
     };
     assert_eq!(long_press.short(), &Action::ShowDesktop);
     assert_eq!(long_press.long(), &Action::MissionControl);
+}
+
+#[test]
+fn disable_keys_config_distinguishes_unmanaged_empty_and_named_sets() {
+    let unmanaged: Config = toml::from_str("schema_version = 7\n[devices.keyboard]\n")
+        .expect("parse unmanaged Disable Keys config");
+    assert_eq!(unmanaged.disable_keys("keyboard"), None);
+
+    let empty: Config =
+        toml::from_str("schema_version = 7\n[devices.keyboard]\ndisable_keys = []\n")
+            .expect("parse explicit empty Disable Keys config");
+    assert_eq!(empty.disable_keys("keyboard"), Some(DisableKeySet::EMPTY));
+
+    let named: Config = toml::from_str(
+        "schema_version = 7\n[devices.keyboard]\ndisable_keys = [\"caps_lock\", \"windows\"]\n",
+    )
+    .expect("parse named Disable Keys config");
+    let keys = named.disable_keys("keyboard").expect("managed set");
+    assert!(keys.contains(DisableKey::CapsLock));
+    assert!(keys.contains(DisableKey::Windows));
+    assert!(!keys.contains(DisableKey::NumLock));
+
+    let body = toml::to_string_pretty(&named).expect("serialize named Disable Keys config");
+    assert!(body.contains("disable_keys = ["), "got: {body}");
+    assert!(body.contains("\"caps_lock\""), "got: {body}");
+    assert!(body.contains("\"windows\""), "got: {body}");
 }
 
 #[test]
@@ -585,6 +613,7 @@ fn device_identity_roundtrips_and_is_iterable() {
             thumbwheel: false,
             haptic_feedback: false,
             haptic_panel: false,
+            disableable_keys: crate::hid::DisableKeySet::EMPTY,
         },
         light_capabilities: None,
         driver_id: None,

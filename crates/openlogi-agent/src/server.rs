@@ -19,8 +19,8 @@ use openlogi_core::binding::ActionRingSlot;
 use openlogi_core::config::{Config, Lighting};
 use openlogi_core::device::DeviceInventory;
 use openlogi_hid::{
-    DeviceRoute, Dpi, DpiInfo, HapticWaveform, HidppOperation, LightCommand, ReceiverSelector,
-    SmartShiftStatus, WriteError,
+    DeviceRoute, DisableKeySet, DisableKeysInfo, Dpi, DpiInfo, HapticWaveform, HidppOperation,
+    LightCommand, ReceiverSelector, SmartShiftStatus, WriteError,
 };
 use openlogi_ipc::transport;
 use openlogi_ipc::{
@@ -288,6 +288,33 @@ impl Agent for AgentServer {
         // A failed send is the designed steady state: the gate drops its
         // receiver at arming, and an armed agent no longer cares.
         let _ = self.demand.send(kind);
+    }
+
+    async fn read_disable_keys(
+        self,
+        _: Context,
+        route: DeviceRoute,
+    ) -> Result<DisableKeysInfo, WriteError> {
+        self.shared
+            .keyboard_device(&route)
+            .run(HidppOperation::ReadDisableKeys, |channel| async move {
+                openlogi_hid::get_disable_keys_info_on(&channel).await
+            })
+            .await
+    }
+
+    async fn set_disable_keys(
+        self,
+        _: Context,
+        route: DeviceRoute,
+        keys: DisableKeySet,
+    ) -> Result<DisableKeySet, WriteError> {
+        self.shared
+            .keyboard_device(&route)
+            .run(HidppOperation::WriteDisableKeys, |channel| async move {
+                openlogi_hid::set_disabled_keys_on(&channel, keys).await
+            })
+            .await
     }
 
     async fn action_ring_hover(

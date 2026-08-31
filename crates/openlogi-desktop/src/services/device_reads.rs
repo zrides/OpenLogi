@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Context, Subscription};
-use openlogi_core::hid::{DeviceRoute, DpiInfo, SmartShiftStatus, WriteError};
+use openlogi_core::hid::{
+    DeviceRoute, DisableKeySet, DisableKeysInfo, DpiInfo, SmartShiftStatus, WriteError,
+};
 use swr_core::{
     MaybeSend, MaybeSync, QueryOptions, QueryState, Retry, RetryPolicy, Runtime, SwrClient,
 };
@@ -13,11 +15,14 @@ use swr_gpui::Query;
 use tokio::sync::mpsc;
 
 use super::ipc::Command;
-use crate::state::{AppState, DeviceKey, DpiStatus, Load, SmartShiftLoad, StateEvent};
+use crate::state::{
+    AppState, DeviceKey, DisableKeysLoad, DpiStatus, Load, SmartShiftLoad, StateEvent,
+};
 
 const ROOT: &str = "device-read";
 const DPI: &str = "dpi";
 const SMARTSHIFT: &str = "smartshift";
+const DISABLE_KEYS: &str = "disable-keys";
 
 /// Preserve the old budget: one initial attempt and two retries.
 const READ_RETRY_POLICY: RetryPolicy = RetryPolicy {
@@ -49,6 +54,7 @@ pub(crate) struct DeviceReads {
     next_generation: u64,
     dpi: BTreeMap<DeviceKey, DeviceRead<DpiInfo>>,
     smartshift: BTreeMap<DeviceKey, DeviceRead<SmartShiftStatus>>,
+    disable_keys: BTreeMap<DeviceKey, DeviceRead<DisableKeysInfo>>,
 }
 
 impl DeviceReads {
@@ -141,6 +147,36 @@ impl DeviceReads {
         self.subscribe_smartshift(key, route, Some(write_id), true, commands, cx)
     }
 
+    /// Start the Disable Keys query unless this route is already watched.
+    pub(crate) fn ensure_disable_keys(
+        &mut self,
+        key: DeviceKey,
+        route: DeviceRoute,
+        commands: mpsc::UnboundedSender<Command>,
+        cx: &mut Context<AppState>,
+    ) {
+        if self
+            .disable_keys
+            .get(&key)
+            .is_some_and(|read| read.route == route)
+        {
+            return;
+        }
+        self.subscribe_disable_keys(key, route, None, false, commands, cx);
+    }
+
+    /// Replace the Disable Keys query with a post-write confirmation read.
+    pub(crate) fn confirm_disable_keys(
+        &mut self,
+        key: DeviceKey,
+        route: DeviceRoute,
+        write_id: u64,
+        commands: mpsc::UnboundedSender<Command>,
+        cx: &mut Context<AppState>,
+    ) -> bool {
+        self.subscribe_disable_keys(key, route, Some(write_id), true, commands, cx)
+    }
+
     fn subscribe_smartshift(
         &mut self,
         key: DeviceKey,
@@ -210,6 +246,76 @@ impl DeviceReads {
         true
     }
 
+    fn subscribe_disable_keys(
+        &mut self,
+        key: DeviceKey,
+        route: DeviceRoute,
+        write_id: Option<u64>,
+        preserve_data: bool,
+        commands: mpsc::UnboundedSender<Command>,
+        cx: &mut Context<AppState>,
+    ) -> bool {
+        let Some((client, runtime)) = self.cache() else {
+            return false;
+        };
+        let previous = self.disable_keys.remove(&key);
+        let had_previous = previous.is_some();
+        drop(previous);
+        if preserve_data {
+            client.invalidate(query_key(DISABLE_KEYS, &key));
+        } else if had_previous {
+            self.clear::<DisableKeysInfo>(DISABLE_KEYS, &key);
+        }
+        let generation = self.take_generation();
+        let fetch_route = route.clone();
+        let fetcher = Retry::new(
+            runtime,
+            move |_| {
+                let commands = commands.clone();
+                let route = fetch_route.clone();
+                read_ipc(
+                    move |reply| Command::ReadDisableKeys(route, reply),
+                    commands,
+                )
+            },
+            READ_RETRY_POLICY,
+        )
+        .retry_if(|error| !disable_keys_error_is_permanent(error));
+        let handle = client.subscribe(
+            query_key(DISABLE_KEYS, &key),
+            fetcher,
+            QueryOptions::immutable(),
+        );
+        let query = Query::new(&client, handle, cx);
+        let load = project_load(query.read(cx), disable_keys_error_is_permanent);
+        let observed_key = key.clone();
+        let observer = cx.observe(query.state(), move |state, query_state, cx| {
+            let query_state = query_state.read(cx);
+            let settled = !query_state.is_validating;
+            let load = project_load(query_state, disable_keys_error_is_permanent);
+            if state
+                .device_reads_mut()
+                .update_disable_keys(&observed_key, generation, load)
+            {
+                if settled {
+                    state.apply_disable_keys_read(&observed_key, write_id);
+                }
+                cx.emit(StateEvent::DisableKeysChanged(observed_key.clone()));
+            }
+        });
+        self.disable_keys.insert(
+            key,
+            DeviceRead {
+                route,
+                generation,
+                load,
+                query,
+                _observer: observer,
+            },
+        );
+        true
+    }
+
     #[must_use]
     pub(crate) fn dpi_status(&self, key: &DeviceKey) -> DpiStatus {
         self.dpi
@@ -234,6 +340,18 @@ impl DeviceReads {
         self.smartshift.get(key).map(|read| &read.load)
     }
 
+    #[must_use]
+    pub(crate) fn disable_keys_status(&self, key: &DeviceKey) -> DisableKeysLoad {
+        self.disable_keys
+            .get(key)
+            .map_or(Load::Unknown, |read| read.load.clone())
+    }
+
+    #[must_use]
+    pub(crate) fn disable_keys_load(&self, key: &DeviceKey) -> Option<&DisableKeysLoad> {
+        self.disable_keys.get(key).map(|read| &read.load)
+    }
+
     /// Retry an exhausted DPI query without changing its registered fetcher.
     pub(crate) fn retry_dpi(&mut self, key: &DeviceKey) {
         let Some(read) = self.dpi.get_mut(key) else {
@@ -256,6 +374,17 @@ impl DeviceReads {
         read.query.revalidate();
     }
 
+    /// Retry an exhausted Disable Keys query.
+    pub(crate) fn retry_disable_keys(&mut self, key: &DeviceKey) {
+        let Some(read) = self.disable_keys.get_mut(key) else {
+            return;
+        };
+        if !matches!(read.load, Load::Ready(_)) {
+            read.load = Load::Loading;
+        }
+        read.query.revalidate();
+    }
+
     /// Publish a SmartShift write optimistically into swr and the view model.
     pub(crate) fn set_smartshift_ready(&mut self, key: &DeviceKey, status: SmartShiftStatus) {
         let value = Arc::new(status);
@@ -270,10 +399,38 @@ impl DeviceReads {
         }
     }
 
-    /// Forget both feature queries for a device and fence their old flights.
+    /// Publish an optimistic Disable Keys state while preserving the support mask.
+    pub(crate) fn set_disable_keys_ready(&mut self, key: &DeviceKey, disabled: DisableKeySet) {
+        let Some(current) = self
+            .disable_keys
+            .get(key)
+            .and_then(|read| match &read.load {
+                Load::Ready(info) => Some(**info),
+                Load::Unknown | Load::Loading | Load::Failed(_) | Load::Unsupported(_) => None,
+            })
+        else {
+            return;
+        };
+        let value = Arc::new(DisableKeysInfo {
+            supported: current.supported,
+            disabled,
+        });
+        if let Some(client) = &self.client {
+            client.set::<_, Cached<DisableKeysInfo>, WriteError>(
+                query_key(DISABLE_KEYS, key),
+                Some(value.clone()),
+            );
+        }
+        if let Some(read) = self.disable_keys.get_mut(key) {
+            read.load = Load::Ready(value);
+        }
+    }
+
+    /// Forget every feature query for a device and fence its old flights.
     pub(crate) fn remove(&mut self, key: &DeviceKey) {
         self.remove_dpi(key);
         self.remove_smartshift(key);
+        self.remove_disable_keys(key);
     }
 
     pub(crate) fn remove_dpi(&mut self, key: &DeviceKey) {
@@ -290,12 +447,20 @@ impl DeviceReads {
         }
     }
 
+    pub(crate) fn remove_disable_keys(&mut self, key: &DeviceKey) {
+        if let Some(read) = self.disable_keys.remove(key) {
+            drop(read);
+            self.clear::<DisableKeysInfo>(DISABLE_KEYS, key);
+        }
+    }
+
     /// Forget every query whose device is no longer present.
     pub(crate) fn retain_present(&mut self, present: impl Fn(&str) -> bool) {
         let removed: BTreeSet<_> = self
             .dpi
             .keys()
             .chain(self.smartshift.keys())
+            .chain(self.disable_keys.keys())
             .filter(|key| !present(key.as_str()))
             .cloned()
             .collect();
@@ -364,6 +529,25 @@ impl DeviceReads {
         read.load = load;
         true
     }
+
+    fn update_disable_keys(
+        &mut self,
+        key: &DeviceKey,
+        generation: u64,
+        load: DisableKeysLoad,
+    ) -> bool {
+        let Some(read) = self
+            .disable_keys
+            .get_mut(key)
+            .filter(|read| read.generation == generation)
+        else {
+            return false;
+        };
+        // Confirmation must settle even when the re-read equals the optimistic
+        // cache entry; the generation is the stale-result fence.
+        read.load = load;
+        true
+    }
 }
 
 fn query_key(kind: &'static str, key: &DeviceKey) -> (&'static str, &'static str, String) {
@@ -416,6 +600,15 @@ fn dpi_error_is_permanent(error: &WriteError) -> bool {
 
 fn smartshift_error_is_permanent(error: &WriteError) -> bool {
     matches!(error, WriteError::FeatureUnsupported { .. })
+}
+
+fn disable_keys_error_is_permanent(error: &WriteError) -> bool {
+    matches!(
+        error,
+        WriteError::FeatureUnsupported {
+            feature_hex: 0x4521
+        }
+    )
 }
 
 /// Stale data remains renderable while SWR revalidates, but only the settled

@@ -44,6 +44,7 @@ pub use openlogi_core::hid::smartshift;
 pub use openlogi_core::hid::smartshift::{
     SmartShiftAutoDisengage, SmartShiftMode, SmartShiftStatus, SmartShiftThreshold, TunableTorque,
 };
+pub use openlogi_core::hid::{DisableKey, DisableKeySet, DisableKeysInfo};
 pub use pairing::{
     Click, DiscoveredDevice, PairingCommand, PairingError, PairingEvent, PairingReceiver,
     PasskeyMethod, ReceiverFamily, ReceiverSelector, list_pairing_receivers, run_pairing, unpair,
@@ -62,10 +63,11 @@ pub use write::{
     ReprogControlEntry, ScrollReportingTarget, ScrollResolution, ScrollWheelMode, WriteError,
     apply_litra, commands_for_light_settings, dump_features, dump_firmware_entities,
     dump_reprog_controls, encode_litra_command, ensure_haptics_armed_on, find_litra, get_backlight,
-    get_dpi, get_dpi_info, get_dpi_info_on, get_scroll_wheel_mode, get_scroll_wheel_mode_on,
-    get_smartshift_status, get_smartshift_status_on, litra_model_for_route, matches_litra,
-    play_haptic, play_haptic_on, read_battery_raw, set_backlight_enabled, set_dpi, set_dpi_on,
-    set_fn_lock, set_fn_lock_on, set_keyboard_color, set_keyboard_color_on,
+    get_disable_keys_info, get_disable_keys_info_on, get_dpi, get_dpi_info, get_dpi_info_on,
+    get_scroll_wheel_mode, get_scroll_wheel_mode_on, get_smartshift_status,
+    get_smartshift_status_on, litra_model_for_route, matches_litra, play_haptic, play_haptic_on,
+    read_battery_raw, set_backlight_enabled, set_disabled_keys, set_disabled_keys_on, set_dpi,
+    set_dpi_on, set_fn_lock, set_fn_lock_on, set_keyboard_color, set_keyboard_color_on,
     set_keyboard_color_with, set_keyboard_color_with_on, set_scroll_inversion,
     set_scroll_inversion_on, set_scroll_resolution, set_scroll_resolution_on,
     set_scroll_wheel_mode, set_scroll_wheel_mode_on, set_smartshift, set_smartshift_on,

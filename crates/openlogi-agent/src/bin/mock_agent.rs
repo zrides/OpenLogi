@@ -49,9 +49,9 @@ use openlogi_core::device::{
 use openlogi_core::hid::LOGITECH_VENDOR_ID;
 use openlogi_core::single_instance::{self, InstanceError};
 use openlogi_hid::{
-    DIRECT_DEVICE_INDEX, DeviceRoute, Dpi, DpiCapabilities, DpiInfo, LITRA_GLOW_PRODUCT_ID,
-    LightCommand, PasskeyMethod, ReceiverSelector, SmartShiftAutoDisengage, SmartShiftMode,
-    SmartShiftStatus, TunableTorque, WriteError,
+    DIRECT_DEVICE_INDEX, DeviceRoute, DisableKeySet, DisableKeysInfo, Dpi, DpiCapabilities,
+    DpiInfo, LITRA_GLOW_PRODUCT_ID, LightCommand, PasskeyMethod, ReceiverSelector,
+    SmartShiftAutoDisengage, SmartShiftMode, SmartShiftStatus, TunableTorque, WriteError,
 };
 use openlogi_ipc::transport;
 use openlogi_ipc::{
@@ -235,6 +235,7 @@ struct DpiState {
 struct DeviceSettings {
     dpi: Option<DpiState>,
     smartshift: Option<SmartShiftStatus>,
+    disable_keys: Option<DisableKeySet>,
     lighting: bool,
 }
 
@@ -243,6 +244,7 @@ impl DeviceSettings {
         Self {
             dpi: None,
             smartshift: None,
+            disable_keys: None,
             lighting: false,
         }
     }
@@ -299,6 +301,7 @@ impl State {
                     ),
                     tunable_torque: Some(MOCK_TORQUE),
                 }),
+                disable_keys: None,
                 lighting: false,
             },
         );
@@ -308,6 +311,7 @@ impl State {
             DeviceSettings {
                 dpi: None,
                 smartshift: None,
+                disable_keys: Some(DisableKeySet::EMPTY),
                 lighting: true,
             },
         );
@@ -319,6 +323,7 @@ impl State {
                     capabilities: DpiCapabilities::new((400u16..=4000).step_by(100).collect())?,
                 }),
                 smartshift: None,
+                disable_keys: None,
                 lighting: false,
             },
         );
@@ -549,6 +554,7 @@ fn bolt_inventory(mouse_battery: BatteryInfo) -> DeviceInventory {
                     thumbwheel: true,
                     haptic_feedback: true,
                     haptic_panel: true,
+                    disableable_keys: DisableKeySet::EMPTY,
                 }),
             },
             PairedDevice {
@@ -596,6 +602,7 @@ fn bolt_inventory(mouse_battery: BatteryInfo) -> DeviceInventory {
                     thumbwheel: false,
                     haptic_feedback: false,
                     haptic_panel: false,
+                    disableable_keys: DisableKeySet::from_bits_retain(DisableKeySet::KNOWN_MASK),
                 }),
             },
         ],
@@ -645,6 +652,7 @@ fn direct_inventory() -> DeviceInventory {
                 thumbwheel: false,
                 haptic_feedback: false,
                 haptic_panel: false,
+                disableable_keys: DisableKeySet::EMPTY,
             }),
         }],
     }
@@ -868,6 +876,52 @@ impl Agent for MockAgent {
             .ok_or(WriteError::FeatureUnsupported {
                 feature_hex: 0x2110,
             })
+    }
+
+    async fn read_disable_keys(
+        self,
+        _: Context,
+        route: DeviceRoute,
+    ) -> Result<DisableKeysInfo, WriteError> {
+        let state = self.state.lock().await;
+        let disabled =
+            state
+                .settings_for(&route)?
+                .disable_keys
+                .ok_or(WriteError::FeatureUnsupported {
+                    feature_hex: 0x4521,
+                })?;
+        Ok(DisableKeysInfo {
+            supported: DisableKeySet::from_bits_retain(DisableKeySet::KNOWN_MASK),
+            disabled,
+        })
+    }
+
+    async fn set_disable_keys(
+        self,
+        _: Context,
+        route: DeviceRoute,
+        keys: DisableKeySet,
+    ) -> Result<DisableKeySet, WriteError> {
+        let mut state = self.state.lock().await;
+        let current = state
+            .settings_for_mut(&route)?
+            .disable_keys
+            .as_mut()
+            .ok_or(WriteError::FeatureUnsupported {
+                feature_hex: 0x4521,
+            })?;
+        let requested = keys.known();
+        let supported = DisableKeySet::from_bits_retain(DisableKeySet::KNOWN_MASK);
+        if !requested.is_known_subset_of(supported) {
+            return Err(WriteError::DisableKeysUnsupported {
+                requested,
+                supported,
+            });
+        }
+        *current = requested;
+        info!(%route, disabled = requested.bits(), "set_disable_keys");
+        Ok(requested)
     }
 
     async fn request_accessibility_prompt(self, _: Context) {

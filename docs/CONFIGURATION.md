@@ -34,7 +34,7 @@ be copied manually to the generated physical keys.
 
 ## Shape
 
-`schema_version` is required and currently `5`. `selected_device` is an
+`schema_version` is required and currently `7`. `selected_device` is an
 optional physical device key.
 
 `[app_settings]` contains application-wide preferences:
@@ -76,7 +76,11 @@ Common device fields are:
   in `bindings`
 - `action_ring`: default and complete per-application eight-slot layouts
 - `lighting`, `smartshift`, standalone `light`, and camera controls / profiles
-- `host_switch_targets` and `fn_lock` for compatible keyboards
+- `host_switch_targets`, `fn_lock`, and `disable_keys` for compatible keyboards.
+  `disable_keys` accepts `caps_lock`, `num_lock`, `scroll_lock`, `insert`, and
+  `windows`; OpenLogi only presents and applies keys allowed by the keyboard's
+  firmware support mask. Omitting the field leaves the firmware setting
+  unmanaged, while `disable_keys = []` explicitly enables every supported key
 - `identity` and `disabled_gestures`, which are application-managed metadata
 
 `[keyboard.bindings]` contains global key triggers such as `f1` or

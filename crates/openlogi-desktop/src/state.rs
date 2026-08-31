@@ -24,7 +24,7 @@ pub(crate) use device_key::DeviceKey;
 pub use devices::DeviceRecord;
 pub use light::LightCommandStatus;
 pub(crate) use load::Load;
-pub use load::{DpiStatus, SmartShiftLoad};
+pub use load::{DisableKeysLoad, DpiStatus, SmartShiftLoad};
 
 /// Result of confirming a SmartShift write by reading the value back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,22 @@ pub enum SmartShiftWriteStatus {
     /// The device returned the value that was written.
     Confirmed,
     /// The confirming read failed, closed, or returned a different value.
+    Failed,
+}
+
+/// Result of applying and confirming one Disable Keys update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisableKeysWriteStatus {
+    /// The optimistic value is visible while the write/read-back runs.
+    Applying {
+        /// Modeled set requested by the user.
+        expected: openlogi_core::hid::DisableKeySet,
+        /// Identity used to reject stale replies.
+        request_id: u64,
+    },
+    /// Firmware read-back matched the requested modeled set.
+    Confirmed,
+    /// The write failed, echoed a mismatch, or could not be confirmed.
     Failed,
 }
 
@@ -63,6 +79,7 @@ mod device_key;
 mod device_runtime;
 mod device_store;
 mod devices;
+mod disable_keys;
 mod dpi;
 mod inventory;
 mod light;
@@ -103,6 +120,8 @@ pub(crate) enum StateEvent {
     DpiChanged(DeviceKey),
     /// SmartShift data or write status changed.
     SmartShiftChanged(DeviceKey),
+    /// Disable Keys state or write confirmation changed.
+    DisableKeysChanged(DeviceKey),
     /// Device or standalone-light settings changed.
     LightingChanged(DeviceKey),
     /// Camera settings or activity changed.
@@ -170,6 +189,8 @@ pub struct AppState {
     pointer: PointerState,
     /// Standalone-light sequencing and aggregate camera activity.
     lighting: LightingState,
+    /// Monotonic identity for Disable Keys writes across every device.
+    next_disable_keys_write_id: u64,
     /// Sender to the IPC client thread. The agent owns the hook and device I/O.
     ipc_commands: mpsc::UnboundedSender<crate::services::ipc::Command>,
     /// Camera-consent poll started by an in-app macOS prompt. The app-state
@@ -206,13 +227,14 @@ impl AppState {
         Self::global(cx).update(cx, update)
     }
 
-    /// Start any pending DPI/SmartShift read for the selected device. Called
+    /// Start any pending device read for the selected device. Called
     /// after inventory or selection changes; render paths only consume caches.
     pub(crate) fn load_current_device_reads(cx: &mut App) {
         Self::update(cx, |state, cx| {
             state.load_current_dpi(cx);
             state.load_current_smartshift(cx);
             state.confirm_current_smartshift(cx);
+            state.load_current_disable_keys(cx);
         });
     }
 
@@ -267,6 +289,7 @@ impl AppState {
             bindings,
             pointer: PointerState::default(),
             lighting: LightingState::default(),
+            next_disable_keys_write_id: 0,
             ipc_commands,
             #[cfg(target_os = "macos")]
             camera_permission_poll: None,

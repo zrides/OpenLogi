@@ -1,5 +1,6 @@
 //! Consolidated per-device runtime-state row.
 
+use super::disable_keys::DisableKeysDeviceState;
 use super::light::LightDeviceState;
 use super::smartshift::SmartShiftDeviceState;
 
@@ -18,5 +19,6 @@ pub(super) struct DeviceRuntimeState {
     /// Consecutive inventory snapshots that omitted this device.
     pub(super) inventory_misses: u8,
     pub(super) smartshift: SmartShiftDeviceState,
+    pub(super) disable_keys: DisableKeysDeviceState,
     pub(super) light: LightDeviceState,
 }

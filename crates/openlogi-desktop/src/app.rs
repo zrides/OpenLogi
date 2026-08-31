@@ -10,6 +10,8 @@ use gpui_component::{
     v_flex,
 };
 use openlogi_core::device::{Capabilities, DeviceInventory, DeviceKind};
+#[cfg(test)]
+use openlogi_core::hid::{DisableKey, DisableKeySet};
 use openlogi_ipc::InventoryHealth;
 use tracing::info;
 
@@ -17,6 +19,7 @@ use self::menu::{APP_KEY_CONTEXT, CloseWindow, Minimize, NavigateBack, Zoom};
 use crate::features::action_ring::ActionRingPanel;
 use crate::features::camera::controls::CameraControlsPanel;
 use crate::features::camera::preview::CameraPreview;
+use crate::features::keyboard::disable_keys::DisableKeysPanel;
 use crate::features::keyboard::function_row::FunctionRowView;
 use crate::features::lighting::device::LightingPanel;
 use crate::features::lighting::standalone::LightPanel;
@@ -120,8 +123,11 @@ impl DetailTab {
         if caps.haptic_panel || (caps.buttons && can_show_mouse_model) {
             tabs.push(Self::ActionsRing);
         }
-        // Function-row remapper when the keyboard reports remappable buttons.
-        if matches!(record.kind, DeviceKind::Keyboard) && caps.buttons {
+        // Keyboard settings when either host remapping or firmware key
+        // suppression is available.
+        if matches!(record.kind, DeviceKind::Keyboard)
+            && (caps.buttons || !caps.disableable_keys.known().is_empty())
+        {
             tabs.push(Self::Keys);
         }
         if caps.pointer {
@@ -165,6 +171,7 @@ pub struct AppView {
     mouse_model: Entity<MouseModelView>,
     action_ring_panel: Entity<ActionRingPanel>,
     keyboard_model: Entity<FunctionRowView>,
+    disable_keys_panel: Entity<DisableKeysPanel>,
     dpi_panel: Entity<DpiPanel>,
     smartshift_panel: Entity<SmartShiftPanel>,
     lighting_panel: Entity<LightingPanel>,
@@ -227,6 +234,7 @@ impl AppView {
         let mouse_model = cx.new(|cx| MouseModelView::new(window, cx));
         let action_ring_panel = cx.new(ActionRingPanel::new);
         let keyboard_model = cx.new(FunctionRowView::new);
+        let disable_keys_panel = cx.new(DisableKeysPanel::new);
         let dpi_panel = cx.new(DpiPanel::new);
         let smartshift_panel = cx.new(SmartShiftPanel::new);
         let lighting_panel = cx.new(LightingPanel::new);
@@ -265,6 +273,7 @@ impl AppView {
                 // language switch already refreshes every window, and the root
                 // caches no localized text.
                 StateEvent::SmartShiftChanged(_)
+                | StateEvent::DisableKeysChanged(_)
                 | StateEvent::CameraPermissionChanged
                 | StateEvent::DiagnosticsChanged
                 | StateEvent::LanguageChanged => false,
@@ -287,6 +296,7 @@ impl AppView {
             mouse_model,
             action_ring_panel,
             keyboard_model,
+            disable_keys_panel,
             dpi_panel,
             smartshift_panel,
             lighting_panel,
@@ -600,6 +610,7 @@ impl Render for AppView {
                         mouse_model: &self.mouse_model,
                         action_ring: &self.action_ring_panel,
                         keyboard_model: &self.keyboard_model,
+                        disable_keys_panel: &self.disable_keys_panel,
                         dpi_panel: &self.dpi_panel,
                         smartshift_panel: &self.smartshift_panel,
                         lighting_panel: &self.lighting_panel,
@@ -643,7 +654,7 @@ impl Render for AppView {
 #[cfg(test)]
 mod tests {
     use super::home::{connection_icon_path, ordered_device_indices};
-    use super::{Capabilities, DetailTab, DeviceKind, DeviceRecord};
+    use super::{Capabilities, DetailTab, DeviceKind, DeviceRecord, DisableKey, DisableKeySet};
     use crate::ui::battery::{battery_charging_no_reading, battery_needs_attention};
     use openlogi_core::device::{
         BatteryInfo, BatteryLevel, BatteryStatus, DeviceTransports, LightCapabilities,
@@ -831,6 +842,7 @@ mod tests {
             thumbwheel: false,
             haptic_feedback: false,
             haptic_panel: false,
+            disableable_keys: DisableKeySet::EMPTY,
         });
         // After 0x0005 kind-correction the record has kind=Mouse, not Keyboard.
         let tabs = DetailTab::tabs_for(&record(DeviceKind::Mouse, caps));
@@ -853,6 +865,7 @@ mod tests {
             thumbwheel: false,
             haptic_feedback: false,
             haptic_panel: false,
+            disableable_keys: DisableKeySet::EMPTY,
         });
         let tabs = DetailTab::tabs_for(&record(DeviceKind::Keyboard, caps));
         assert!(
@@ -873,6 +886,18 @@ mod tests {
             thumbwheel: false,
             haptic_feedback: false,
             haptic_panel: false,
+            disableable_keys: DisableKeySet::EMPTY,
+        });
+        let tabs = DetailTab::tabs_for(&record(DeviceKind::Keyboard, caps));
+        assert!(tabs.contains(&DetailTab::Keys));
+        assert!(!tabs.contains(&DetailTab::Buttons));
+    }
+
+    #[test]
+    fn keyboard_with_disable_keys_but_no_buttons_shows_keys_tab() {
+        let caps = Some(Capabilities {
+            disableable_keys: DisableKeySet::EMPTY.with(DisableKey::CapsLock, true),
+            ..Capabilities::default()
         });
         let tabs = DetailTab::tabs_for(&record(DeviceKind::Keyboard, caps));
         assert!(tabs.contains(&DetailTab::Keys));

@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use openlogi_core::device::{DeviceInventory, StandaloneDevice};
-use openlogi_core::hid::{LightCommand, PairingError, WriteError};
+use openlogi_core::hid::{DisableKeySet, DisableKeysInfo, LightCommand, PairingError, WriteError};
 
 use crate::probe_cache::FileProbeCacheStore;
 use crate::transport::native_backend;
@@ -109,6 +109,19 @@ pub async fn set_scroll_wheel_mode(
 /// Set the Fn-key inversion of the keyboard `route` reaches.
 pub async fn set_fn_lock(route: &DeviceRoute, on: bool) -> Result<(), WriteError> {
     device::set_fn_lock(&*native_backend(), route, on).await
+}
+
+/// Read the Disable Keys support mask and current state of the keyboard `route` reaches.
+pub async fn get_disable_keys_info(route: &DeviceRoute) -> Result<DisableKeysInfo, WriteError> {
+    device::get_disable_keys_info(&*native_backend(), route).await
+}
+
+/// Replace the modeled Disable Keys state of the keyboard `route` reaches.
+pub async fn set_disabled_keys(
+    route: &DeviceRoute,
+    keys: DisableKeySet,
+) -> Result<DisableKeySet, WriteError> {
+    device::set_disabled_keys(&*native_backend(), route, keys).await
 }
 
 /// Read the backlight state of the keyboard `route` reaches.

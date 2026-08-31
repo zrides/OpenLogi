@@ -49,6 +49,8 @@ use settings::GestureOwner;
 /// persisted shape or enum vocabulary changes; readers inspect this value
 /// before consuming the rest of the file.
 ///
+/// v7 adds per-device HID++ Disable Keys state.
+///
 /// v6 adds threshold-based `{ short = ..., long = ... }` button bindings.
 ///
 /// v5 also drops the transport prefix from `direct:` keys: `direct:046d:c08d:unit:6be9d300`
@@ -86,7 +88,7 @@ use settings::GestureOwner;
 /// next save; [`Config::load_from_path`] accepts supported versions `1` through
 /// [`SCHEMA_VERSION`] so an invalid or forward file fails loudly instead of
 /// silently losing bindings.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// Top-level config document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -876,6 +878,21 @@ impl Config {
     #[must_use]
     pub fn fn_lock(&self, device_key: &str) -> Option<bool> {
         self.devices.get(device_key).and_then(|d| d.fn_lock)
+    }
+
+    /// The persisted HID++ Disable Keys set for `device_key`, or `None` when
+    /// OpenLogi should leave the firmware state unmanaged.
+    #[must_use]
+    pub fn disable_keys(&self, device_key: &str) -> Option<crate::hid::DisableKeySet> {
+        self.devices.get(device_key).and_then(|d| d.disable_keys)
+    }
+
+    /// Persist the exact modeled Disable Keys set for `device_key`.
+    pub fn set_disable_keys(&mut self, device_key: &str, keys: crate::hid::DisableKeySet) {
+        self.devices
+            .entry(device_key.to_string())
+            .or_default()
+            .disable_keys = Some(keys.known());
     }
 
     /// Record the SmartShift wheel config for `device_key`, so the agent can

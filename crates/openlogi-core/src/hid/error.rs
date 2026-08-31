@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use super::DisableKeySet;
+
 /// Error returned by HID++ read/write operations.
 ///
 /// Serializable + Clone so it can cross the agent↔GUI IPC unchanged: the GUI
@@ -96,6 +98,23 @@ pub enum WriteError {
     /// Multiple raw HID nodes matched one physical route.
     #[error("multiple raw HID devices matched the route")]
     AmbiguousRawDevice,
+    /// A Disable Keys request contains modeled keys the firmware does not
+    /// advertise in its support mask.
+    #[error("requested Disable Keys {requested:?} exceed firmware support {supported:?}")]
+    DisableKeysUnsupported {
+        /// Modeled keys the caller requested.
+        requested: DisableKeySet,
+        /// Modeled keys firmware advertised.
+        supported: DisableKeySet,
+    },
+    /// Firmware echoed a different Disable Keys set than the one requested.
+    #[error("Disable Keys write echoed {actual:?}, expected {expected:?}")]
+    DisableKeysMismatch {
+        /// Modeled keys requested by the caller.
+        expected: DisableKeySet,
+        /// Modeled keys returned by firmware.
+        actual: DisableKeySet,
+    },
 }
 
 /// HID++ operation being performed when a device write/read failed.
@@ -133,6 +152,10 @@ pub enum HidppOperation {
     Light,
     /// Play one haptic waveform. Appended last — variant order is wire format.
     PlayHaptic,
+    /// Read Disable Keys capabilities or current state. Appended last — variant order is wire format.
+    ReadDisableKeys,
+    /// Write Disable Keys state. Appended last — variant order is wire format.
+    WriteDisableKeys,
 }
 
 /// HID++ feature error kind in a serializable wire-safe form.

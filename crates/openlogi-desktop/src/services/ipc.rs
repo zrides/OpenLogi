@@ -29,7 +29,8 @@ use std::time::{Duration, Instant};
 
 use openlogi_core::config::Lighting;
 use openlogi_core::hid::{
-    DeviceRoute, Dpi, DpiInfo, LightCommand, ReceiverSelector, SmartShiftStatus, WriteError,
+    DeviceRoute, DisableKeySet, DisableKeysInfo, Dpi, DpiInfo, LightCommand, ReceiverSelector,
+    SmartShiftStatus, WriteError,
 };
 use openlogi_ipc::{
     AgentClient, AgentSnapshot, ClientKind, ConfigReloadError, Generation, OBSERVE_HOLD,
@@ -91,6 +92,14 @@ pub enum GuiUpdate {
         /// Agent acceptance or typed device failure.
         result: Result<(), WriteError>,
     },
+    /// Result of a Disable Keys write, keyed and sequenced so stale replies
+    /// cannot confirm a newer toggle.
+    DisableKeysWriteResult {
+        key: String,
+        request_id: u64,
+        expected: DisableKeySet,
+        result: Result<DisableKeySet, WriteError>,
+    },
     /// Whether the agent adopted the config currently on disk.
     ConfigReloadResult(Result<(), ConfigReloadError>),
     /// A pairing command could not be delivered, so no session will ever appear
@@ -113,6 +122,11 @@ pub enum Command {
         DeviceRoute,
         oneshot::Sender<Result<SmartShiftStatus, WriteError>>,
     ),
+    ReadDisableKeys(
+        DeviceRoute,
+        oneshot::Sender<Result<DisableKeysInfo, WriteError>>,
+    ),
+    SetDisableKeys(DeviceRoute, DisableKeySet, String, u64),
     ReloadConfig,
     /// Ask the agent to fire the macOS Accessibility prompt. The agent owns the
     /// CGEventTap, so the system dialog must name (and authorize) the *agent*
@@ -554,6 +568,18 @@ async fn handle(
         Command::ReadSmartShift(route, reply) => {
             let _ = reply.send(rpc_result(client.read_smartshift(ctx, route).await)?);
         }
+        Command::ReadDisableKeys(route, reply) => {
+            let _ = reply.send(rpc_result(client.read_disable_keys(ctx, route).await)?);
+        }
+        Command::SetDisableKeys(route, expected, key, request_id) => {
+            send_disable_keys_result(
+                update_tx,
+                key,
+                request_id,
+                expected,
+                client.set_disable_keys(ctx, route, expected).await,
+            )?;
+        }
         Command::ReloadConfig => {
             // A transport failure is not the agent rejecting the config, but it
             // is still a reload that did not happen — and the file on disk has
@@ -650,6 +676,26 @@ fn send_light_result(
     }
 }
 
+fn send_disable_keys_result(
+    update_tx: &mpsc::UnboundedSender<GuiUpdate>,
+    key: String,
+    request_id: u64,
+    expected: DisableKeySet,
+    result: Result<Result<DisableKeySet, WriteError>, tarpc::client::RpcError>,
+) -> Result<(), ()> {
+    let (result, connected) = match result {
+        Ok(result) => (result, true),
+        Err(_) => (Err(WriteError::AgentUnavailable), false),
+    };
+    let _ = update_tx.send(GuiUpdate::DisableKeysWriteResult {
+        key,
+        request_id,
+        expected,
+        result,
+    });
+    connected.then_some(()).ok_or(())
+}
+
 /// Unwrap a tarpc transport result: `Err(())` (connection dropped) propagates so
 /// the caller reconnects; the inner application `Result` is returned for the reply.
 fn rpc_result<T>(r: Result<T, tarpc::client::RpcError>) -> Result<T, ()> {
@@ -671,6 +717,17 @@ fn reply_disconnected(update_tx: &mpsc::UnboundedSender<GuiUpdate>, cmd: Command
         }
         Command::ReadSmartShift(_, reply) => {
             let _ = reply.send(Err(WriteError::AgentUnavailable));
+        }
+        Command::ReadDisableKeys(_, reply) => {
+            let _ = reply.send(Err(WriteError::AgentUnavailable));
+        }
+        Command::SetDisableKeys(_, expected, key, request_id) => {
+            let _ = update_tx.send(GuiUpdate::DisableKeysWriteResult {
+                key,
+                request_id,
+                expected,
+                result: Err(WriteError::AgentUnavailable),
+            });
         }
         Command::SetLight(_, command, key, request_id) => {
             let _ = update_tx.send(GuiUpdate::LightCommandResult {
